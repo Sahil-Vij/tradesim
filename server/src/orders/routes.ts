@@ -6,7 +6,15 @@ import { PRICE_DECIMALS, STALE_AFTER_MS } from "../prices/price.ts";
 import { latestTick } from "../prices/store.ts";
 import { claimKey, requestHash, saveResponse, validKey, type Saved } from "./idempotency.ts";
 import { BracketPricesError, cancelOrder, OrderNotOpenError, placePendingOrder, type PendingOrder } from "./pending.ts";
-import { fillMarketOrder, OrderTooSmallError, TRADABLE, type MarketOrder, type Order } from "./orders.ts";
+import {
+  fillMarketOrder,
+  ORDER_COLUMNS,
+  OrderTooSmallError,
+  toOrder,
+  TRADABLE,
+  type MarketOrder,
+  type Order,
+} from "./orders.ts";
 
 export type OrderOptions = { pool: pg.Pool; redis: Redis; requireAuth: RequestHandler; now?: () => number };
 
@@ -163,6 +171,31 @@ export function ordersRouter({ pool, redis, requireAuth, now = Date.now }: Order
     }
     if (result.replayed) res.set("idempotent-replayed", "true");
     res.status(result.statusCode).json(result.body);
+  });
+
+  // GET /api/orders?status=open|closed&limit=50&before=<id>, newest first. `next` is the
+  // `before` for the following page, or null on the last one.
+  router.get("/", requireAuth, async (req, res) => {
+    const status = req.query.status === undefined ? "all" : String(req.query.status);
+    const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+    const before = req.query.before === undefined ? null : String(req.query.before);
+    if (status !== "all" && status !== "open" && status !== "closed") {
+      return void res.status(400).json({ error: "invalid_status" });
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) return void res.status(400).json({ error: "invalid_limit" });
+    if (before !== null && !ORDER_ID.test(before)) return void res.status(400).json({ error: "invalid_before" });
+
+    const { rows } = await pool.query(
+      `SELECT ${ORDER_COLUMNS} FROM orders
+       WHERE user_id = $1
+         AND ($2::bigint IS NULL OR id < $2)
+         AND ($3 = 'all' OR (status = 'open') = ($3 = 'open'))
+       ORDER BY id DESC
+       LIMIT $4`,
+      [res.locals.userId, before, status, limit],
+    );
+    const orders = rows.map((row) => orderJson(toOrder(row)));
+    res.json({ orders, next: orders.length === limit ? orders.at(-1)!.id : null });
   });
 
   // Cancelling twice is harmless: the second one gets 409 with the order as it now is.

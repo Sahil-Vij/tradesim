@@ -193,8 +193,8 @@ describe("GET /api/wallets", { skip: skipWithoutDb }, () => {
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), {
       wallets: [
-        { asset: "INR", balance: "100000000", decimals: 2 },
-        { asset: "USD", balance: "1000000", decimals: 2 },
+        { asset: "INR", balance: "100000000", held: "0", decimals: 2 },
+        { asset: "USD", balance: "1000000", held: "0", decimals: 2 },
       ],
     });
   });

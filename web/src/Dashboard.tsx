@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, type Holding, type Order, type Wallet } from "./api.ts";
 import { formatInr, formatPrice, formatUnits, formatUsd, orderTotal } from "./money.ts";
 import { CandleChart } from "./CandleChart.tsx";
+import { OpenOrders } from "./OpenOrders.tsx";
 import { RollingNumber } from "./RollingNumber.tsx";
 import { Sparkline } from "./Sparkline.tsx";
 import { TradePanel } from "./TradePanel.tsx";
@@ -24,39 +25,56 @@ export function Dashboard() {
   const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [selected, setSelected] = useState("BTC");
+  const [openOrders, setOpenOrders] = useState<Order[]>([]);
   const [lastFill, setLastFill] = useState<{ symbol: string; n: number } | null>(null);
 
   const loadAccount = useCallback(async () => {
-    const [w, h] = await Promise.all([
+    const [w, h, o] = await Promise.all([
       api<{ wallets: Wallet[] }>("/api/wallets"),
       api<{ holdings: Holding[] }>("/api/holdings"),
+      api<{ orders: Order[] }>("/api/orders?status=open").catch(() => ({ orders: [] })),
     ]);
     setWallets(w.wallets);
     setHoldings(h.holdings);
+    setOpenOrders(o.orders);
   }, []);
 
   useEffect(() => {
     loadAccount().catch(() => {});
   }, [loadAccount]);
 
+  // Open orders fill in the order worker, not in a request this page made, so check back while
+  // any are waiting. The WebSocket in #9 will push fills instead.
+  const waiting = openOrders.length > 0;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => loadAccount().catch(() => {}), 3000);
+    return () => clearInterval(timer);
+  }, [waiting, loadAccount]);
+
   const priceOf = (symbol: string) => prices.find((p) => p.symbol === symbol);
-  const usd = BigInt(wallets?.find((w) => w.asset === "USD")?.balance ?? "0");
+  const usdWallet = wallets?.find((w) => w.asset === "USD");
+  const usd = BigInt(usdWallet?.balance ?? "0");
+  // Cash set aside by open buys is still part of what the portfolio is worth.
+  const usdHeld = BigInt(usdWallet?.held ?? "0");
   const inr = wallets?.find((w) => w.asset === "INR")?.balance ?? "0";
   const heldOf = (symbol: string) => BigInt(holdings.find((h) => h.asset === symbol)?.quantity ?? "0");
+  /** Free coins plus coins set aside for open sells: both are still owned. */
+  const ownedOf = (h: Holding) => BigInt(h.quantity) + BigInt(h.held ?? "0");
   const valueOf = (h: Holding) => {
     const p = priceOf(h.asset);
-    return p ? orderTotal(BigInt(h.quantity), BigInt(p.price)) : null;
+    return p ? orderTotal(ownedOf(h), BigInt(p.price)) : null;
   };
 
   const coins = holdings.reduce((sum, h) => sum + (valueOf(h) ?? 0n), 0n);
   const pricesReady = holdings.every((h) => priceOf(h.asset));
-  const total = usd + coins;
+  const total = usd + usdHeld + coins;
   const pnl = total - STARTING_USD;
   // Basis points, so the percentage stays an exact integer until it's formatted.
   const pnlBps = (pnl * 10_000n) / STARTING_USD;
 
-  function onFilled(order: Order) {
-    setLastFill((f) => ({ symbol: order.symbol, n: (f?.n ?? 0) + 1 }));
+  function onPlaced(order: Order) {
+    if (order.status !== "open") setLastFill((f) => ({ symbol: order.symbol, n: (f?.n ?? 0) + 1 }));
     loadAccount().catch(() => {});
   }
 
@@ -85,7 +103,9 @@ export function Dashboard() {
               "—"
             )}
           </Figure>
-          <Figure label="Cash">{wallets ? <RollingNumber value={formatUsd(usd)} /> : "—"}</Figure>
+          <Figure label="Cash" hint={usdHeld > 0n ? `+ ${formatUsd(usdHeld)} held for open orders` : undefined}>
+            {wallets ? <RollingNumber value={formatUsd(usd)} /> : "—"}
+          </Figure>
           <Figure label="Rupee wallet" hint="For stocks, coming later">
             {wallets ? formatInr(inr) : "—"}
           </Figure>
@@ -162,7 +182,12 @@ export function Dashboard() {
                           <span className="font-medium">{h.asset}</span>
                           <span className="ml-2 text-fog">{names[h.asset] ?? ""}</span>
                         </td>
-                        <td className="px-5 py-3 text-right">{formatUnits(h.quantity, h.decimals)}</td>
+                        <td className="px-5 py-3 text-right">
+                          {formatUnits(ownedOf(h), h.decimals)}
+                          {BigInt(h.held ?? "0") > 0n && (
+                            <div className="text-xs text-fog">{formatUnits(h.held!, h.decimals)} held for sells</div>
+                          )}
+                        </td>
                         <td className="px-5 py-3 text-right">{value !== null ? <RollingNumber value={formatUsd(value)} /> : "—"}</td>
                         <td className="hidden px-5 py-3 sm:table-cell">
                           {share !== null && (
@@ -184,6 +209,8 @@ export function Dashboard() {
               </table>
             )}
           </section>
+
+          <OpenOrders orders={openOrders} priceOf={priceOf} onChanged={() => loadAccount().catch(() => {})} />
         </div>
 
         <aside className="animate-rise lg:sticky lg:top-6 lg:self-start [animation-delay:120ms]">
@@ -193,7 +220,7 @@ export function Dashboard() {
             price={priceOf(selected)}
             cash={wallets ? usd : null}
             held={heldOf(selected)}
-            onFilled={onFilled}
+            onPlaced={onPlaced}
           />
         </aside>
       </div>

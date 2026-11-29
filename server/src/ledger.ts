@@ -147,26 +147,42 @@ export async function openWallets(client: pg.ClientBase, userId: bigint): Promis
   await postEntry(client, { kind: "opening", description: "Starting balance", lines });
 }
 
-export type Wallet = { asset: string; balance: bigint; decimals: number };
+export type Wallet = { asset: string; balance: bigint; held: bigint; decimals: number };
 
-/** A user's cash balances, INR first. */
+/**
+ * A user's cash balances, INR first. `balance` is what they can spend; `held` is what open buy
+ * orders have set aside, which is still theirs and comes back if the orders are cancelled.
+ */
 export async function cashWallets(pool: pg.Pool, userId: bigint): Promise<Wallet[]> {
-  const { rows } = await pool.query<{ asset: string; balance: bigint }>(
-    "SELECT asset, balance FROM accounts WHERE user_id = $1 AND kind = 'cash' ORDER BY asset = 'INR' DESC, asset",
+  const { rows } = await pool.query<{ asset: string; balance: bigint; held: bigint }>(
+    `SELECT c.asset, c.balance, coalesce(h.balance, 0)::bigint AS held
+     FROM accounts c LEFT JOIN accounts h ON h.user_id = c.user_id AND h.kind = 'hold' AND h.asset = c.asset
+     WHERE c.user_id = $1 AND c.kind = 'cash'
+     ORDER BY c.asset = 'INR' DESC, c.asset`,
     [userId],
   );
   return rows.map((row) => ({ ...row, decimals: decimalsOf(row.asset) }));
 }
 
-export type Holding = { asset: string; quantity: bigint; decimals: number };
+export type Holding = { asset: string; quantity: bigint; held: bigint; decimals: number };
 
-/** The coins a user holds, leaving out ones they've sold down to zero. */
+/**
+ * The coins a user holds, leaving out ones they've sold down to zero. `quantity` is free to sell;
+ * `held` is set aside for open sell orders (stops, limit sells, a bracket's exits).
+ */
 export async function holdings(pool: pg.Pool, userId: bigint): Promise<Holding[]> {
-  const { rows } = await pool.query<{ asset: string; balance: bigint }>(
-    "SELECT asset, balance FROM accounts WHERE user_id = $1 AND kind = 'holding' AND balance > 0 ORDER BY asset",
+  const { rows } = await pool.query<{ asset: string; quantity: bigint; held: bigint }>(
+    `SELECT asset,
+            coalesce(sum(balance) FILTER (WHERE kind = 'holding'), 0)::bigint AS quantity,
+            coalesce(sum(balance) FILTER (WHERE kind = 'hold'), 0)::bigint AS held
+     FROM accounts
+     WHERE user_id = $1 AND kind IN ('holding', 'hold') AND asset NOT IN ('USD', 'INR')
+     GROUP BY asset
+     HAVING sum(balance) > 0
+     ORDER BY asset`,
     [userId],
   );
-  return rows.map((row) => ({ asset: row.asset, quantity: row.balance, decimals: decimalsOf(row.asset) }));
+  return rows.map((row) => ({ ...row, decimals: decimalsOf(row.asset) }));
 }
 
 /** User accounts whose cached balance differs from the sum of their lines. Should always be empty. */
