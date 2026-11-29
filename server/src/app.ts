@@ -42,12 +42,12 @@ export function createApp(options: AppOptions) {
   // Balances go out as strings in the smallest unit (paise, cents): JSON numbers would lose precision.
   app.get("/api/wallets", auth.requireAuth, async (_req, res) => {
     const wallets = await cashWallets(pool, res.locals.userId);
-    res.json({ wallets: wallets.map((w) => ({ asset: w.asset, balance: String(w.balance), decimals: w.decimals })) });
+    res.json({ wallets: wallets.map((w) => ({ asset: w.asset, balance: String(w.balance), held: String(w.held), decimals: w.decimals })) });
   });
 
   app.get("/api/holdings", auth.requireAuth, async (_req, res) => {
     const rows = await holdings(pool, res.locals.userId);
-    res.json({ holdings: rows.map((h) => ({ asset: h.asset, quantity: String(h.quantity), decimals: h.decimals })) });
+    res.json({ holdings: rows.map((h) => ({ asset: h.asset, quantity: String(h.quantity), held: String(h.held), decimals: h.decimals })) });
   });
 
   app.use("/api/orders", ordersRouter({ pool, redis, requireAuth: auth.requireAuth, now }));

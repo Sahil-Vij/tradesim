@@ -140,11 +140,11 @@ describe("POST /api/orders", { skip }, () => {
     await order(token, { symbol: "BTC", side: "buy", quantity: "150000000" });
     await order(token, { symbol: "DOGE", side: "buy", quantity: "10000000000" });
     assert.deepEqual(await get(), [
-      { asset: "BTC", quantity: "150000000", decimals: 8 },
-      { asset: "DOGE", quantity: "10000000000", decimals: 8 },
+      { asset: "BTC", quantity: "150000000", held: "0", decimals: 8 },
+      { asset: "DOGE", quantity: "10000000000", held: "0", decimals: 8 },
     ]);
     await order(token, { symbol: "DOGE", side: "sell", quantity: "10000000000" });
-    assert.deepEqual(await get(), [{ asset: "BTC", quantity: "150000000", decimals: 8 }]);
+    assert.deepEqual(await get(), [{ asset: "BTC", quantity: "150000000", held: "0", decimals: 8 }]);
     assert.equal((await fetch(`${base}/api/holdings`)).status, 401);
   });
 

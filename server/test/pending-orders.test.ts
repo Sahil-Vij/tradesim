@@ -544,6 +544,91 @@ describe("limit and stop orders", { skip }, () => {
     assert.deepEqual(await moved.json(), { error: "idempotency_key_reused" });
   });
 
+  function get(t: Trader, path: string) {
+    return fetch(`${base}${path}`, { headers: { authorization: `Bearer ${t.token}` } });
+  }
+
+  test("wallets and holdings report what open orders hold, which still counts as yours", async () => {
+    const t = await trader();
+    await order(t, { symbol: "BTC", side: "buy", quantity: String(coins(3n)) }); // $3,000 at market
+    await order(t, limitBuy(coins(2n), usd(900n))); // holds $1,800
+    await order(t, { symbol: "BTC", side: "sell", type: "stop", quantity: String(coins(1n)), stopPrice: String(usd(800n)) });
+
+    const { wallets } = await (await get(t, "/api/wallets")).json();
+    assert.deepEqual(wallets[1], { asset: "USD", balance: String(1_000_000n - 300_000n - 180_000n), held: "180000", decimals: 2 });
+    const { holdings } = await (await get(t, "/api/holdings")).json();
+    assert.deepEqual(holdings, [{ asset: "BTC", quantity: String(coins(2n)), held: String(coins(1n)), decimals: 8 }]);
+  });
+
+  test("a coin that's entirely on hold is still listed as a holding", async () => {
+    const t = await trader();
+    await order(t, { symbol: "BTC", side: "buy", quantity: String(coins(1n)) });
+    await order(t, { symbol: "BTC", side: "sell", type: "limit", quantity: String(coins(1n)), limitPrice: String(usd(5_000n)) });
+    const { holdings } = await (await get(t, "/api/holdings")).json();
+    assert.deepEqual(holdings, [{ asset: "BTC", quantity: "0", held: String(coins(1n)), decimals: 8 }]);
+  });
+
+  test("GET /api/orders lists your orders newest first, filters by open or closed, and pages", async () => {
+    const t = await trader();
+    const ids: string[] = [];
+    for (const limit of [700n, 710n, 720n, 730n]) ids.push((await (await order(t, limitBuy(coins(1n), usd(limit)))).json()).order.id);
+    ids.push((await (await order(t, { symbol: "BTC", side: "buy", quantity: String(coins(1n)) })).json()).order.id);
+    await cancel(t, ids[1]!);
+    const other = await trader();
+    await order(other, limitBuy(coins(1n), usd(700n)));
+
+    const list = async (query = "") => (await (await get(t, `/api/orders${query}`)).json());
+    const all = await list();
+    assert.deepEqual(all.orders.map((o: { id: string }) => o.id), [...ids].reverse());
+    assert.equal(all.next, null);
+    assert.equal(all.orders[0].type, "market");
+    assert.equal(all.orders[0].status, "filled");
+
+    const open = await list("?status=open");
+    assert.deepEqual(open.orders.map((o: { id: string }) => o.id), [ids[3], ids[2], ids[0]]);
+    const closed = await list("?status=closed");
+    assert.deepEqual(closed.orders.map((o: { id: string }) => [o.id, o.status]), [[ids[4], "filled"], [ids[1], "cancelled"]]);
+
+    const page1 = await list("?limit=2");
+    assert.deepEqual(page1.orders.map((o: { id: string }) => o.id), [ids[4], ids[3]]);
+    assert.equal(page1.next, ids[3]);
+    const page2 = await list(`?limit=2&before=${page1.next}`);
+    assert.deepEqual(page2.orders.map((o: { id: string }) => o.id), [ids[2], ids[1]]);
+    const page3 = await list(`?limit=2&before=${page2.next}`);
+    assert.deepEqual(page3.orders.map((o: { id: string }) => o.id), [ids[0]]);
+    assert.equal(page3.next, null);
+  });
+
+  test("a filled bracket's exits show up as open orders pointing at the bracket", async () => {
+    const t = await trader();
+    const { placed } = await filledBracket(t, usd(950n));
+    const { orders } = await (await get(t, "/api/orders?status=open")).json();
+    assert.deepEqual(
+      orders.map((o: Record<string, string>) => [o.type, o.side, o.parentId, o.limitPrice ?? o.stopPrice]),
+      [
+        ["stop", "sell", placed.id, String(usd(800n))],
+        ["limit", "sell", placed.id, String(usd(1_200n))],
+      ],
+    );
+  });
+
+  test("GET /api/orders checks its query and needs a signed-in user", async () => {
+    const t = await trader();
+    for (const [query, error] of [
+      ["?status=filled", "invalid_status"],
+      ["?limit=0", "invalid_limit"],
+      ["?limit=201", "invalid_limit"],
+      ["?limit=2.5", "invalid_limit"],
+      ["?before=abc", "invalid_before"],
+      ["?before=0", "invalid_before"],
+    ]) {
+      const res = await get(t, `/api/orders${query}`);
+      assert.equal(res.status, 400, query);
+      assert.deepEqual(await res.json(), { error }, query);
+    }
+    assert.equal((await fetch(`${base}/api/orders`)).status, 401);
+  });
+
   test("the ledger still balances", async () => {
     assert.deepEqual(await withTransaction(pool, driftedAccounts), []);
   });

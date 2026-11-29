@@ -26,7 +26,7 @@ Under active development, one pull request a day. The plan and the reasoning beh
 | Market orders with idempotency keys | Done |
 | Limit, stop-loss and bracket orders | Done |
 | Trading screen and candlestick charts | Done |
-| Placing limit, stop and bracket orders from the UI | Next |
+| Placing and cancelling limit, stop and bracket orders from the UI | Done |
 | Trade history and CSV export | Next |
 | Deployment | Planned |
 | Watchlists, price alerts, analytics, stocks | Planned |

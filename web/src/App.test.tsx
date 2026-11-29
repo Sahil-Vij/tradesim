@@ -184,3 +184,124 @@ test("profit and loss is measured from the $10,000 start, at live prices", async
   expect(within(balances).getByText("+$50.00")).toBeInTheDocument();
   expect(balances).toHaveTextContent("+0.50%");
 });
+
+const openLimit = {
+  id: "21",
+  symbol: "BTC",
+  side: "buy",
+  type: "limit",
+  status: "open",
+  quantity: "10000000",
+  quantityDecimals: 8,
+  limitPrice: "5800000000000",
+  price: null,
+  priceDecimals: 8,
+  total: null,
+  currency: "USD",
+  createdAt: new Date().toISOString(),
+  closedAt: null,
+};
+
+test("a limit buy starts at the live price, sends its limit, and shows up as an open order", async () => {
+  let open: unknown[] = [];
+  const calls = signedInServer({
+    "GET /api/orders?status=open": () => json({ orders: open, next: null }),
+    "POST /api/orders": () => {
+      open = [openLimit];
+      return json({ order: openLimit }, 201);
+    },
+  });
+  render(<App />);
+  const trade = await screen.findByRole("form", { name: "Trade" });
+  await within(trade).findByText("$60,000.00");
+  fireEvent.click(within(trade).getByRole("button", { name: "Limit" }));
+  const limit = within(trade).getByLabelText("Limit price");
+  expect(limit).toHaveValue("60000.00");
+  fireEvent.change(limit, { target: { value: "58000" } });
+  fireEvent.change(within(trade).getByLabelText(/Amount/), { target: { value: "0.1" } });
+  // The cost is worked out at the limit, not the live price: 0.1 × $58,000.
+  expect(within(trade).getByTestId("estimate")).toHaveTextContent("$5,800.00");
+
+  fireEvent.click(within(trade).getByRole("button", { name: "Place limit buy" }));
+  expect(await within(trade).findByRole("status")).toHaveTextContent("Limit buy placed: 0.1 BTC at $58,000.00.");
+  const sent = calls.find((c) => c.path === "/api/orders")!;
+  expect(JSON.parse(String(sent.init!.body))).toEqual({
+    symbol: "BTC",
+    side: "buy",
+    type: "limit",
+    quantity: "10000000",
+    limitPrice: "5800000000000",
+  });
+  const orders = screen.getByRole("region", { name: "Open orders" });
+  expect(await within(orders).findByText("Limit buy")).toBeInTheDocument();
+  expect(orders).toHaveTextContent("$58,000.00");
+  expect(orders).toHaveTextContent("−3.33%"); // the price has to fall 3.33% from $60,000
+});
+
+test("stop-loss is offered only for sells, and bracket only for buys", async () => {
+  signedInServer();
+  render(<App />);
+  const trade = await screen.findByRole("form", { name: "Trade" });
+  const types = within(trade).getByRole("group", { name: "Order type" });
+  expect(within(types).getAllByRole("button").map((b) => b.textContent)).toEqual(["Market", "Limit", "Bracket"]);
+  fireEvent.click(within(types).getByRole("button", { name: "Bracket" }));
+  fireEvent.click(within(trade).getByRole("button", { name: "Sell" }));
+  expect(within(types).getAllByRole("button").map((b) => b.textContent)).toEqual(["Market", "Limit", "Stop-loss"]);
+  // Bracket isn't a sell, so switching sides falls back to market.
+  expect(within(types).getByRole("button", { name: "Market" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a bracket checks stop loss < buy price < take profit before sending", async () => {
+  const calls = signedInServer();
+  render(<App />);
+  const trade = await screen.findByRole("form", { name: "Trade" });
+  await within(trade).findByText("$60,000.00");
+  fireEvent.click(within(trade).getByRole("button", { name: "Bracket" }));
+  fireEvent.change(within(trade).getByLabelText(/Amount/), { target: { value: "0.01" } });
+  fireEvent.change(within(trade).getByLabelText("Take profit at"), { target: { value: "59000" } });
+  fireEvent.change(within(trade).getByLabelText("Stop loss at"), { target: { value: "55000" } });
+  expect(within(trade).getByText("The take profit has to be above the buy price.")).toBeInTheDocument();
+  expect(within(trade).getByRole("button", { name: "Place bracket" })).toBeDisabled();
+
+  fireEvent.change(within(trade).getByLabelText("Take profit at"), { target: { value: "66000" } });
+  fireEvent.click(within(trade).getByRole("button", { name: "Place bracket" }));
+  await waitFor(() => expect(calls.some((c) => c.path === "/api/orders")).toBe(true));
+  expect(JSON.parse(String(calls.find((c) => c.path === "/api/orders")!.init!.body))).toEqual({
+    symbol: "BTC",
+    side: "buy",
+    type: "bracket",
+    quantity: "1000000",
+    limitPrice: "6000000000000",
+    takeProfitPrice: "6600000000000",
+    stopLossPrice: "5500000000000",
+  });
+});
+
+test("cancelling an open order sends a DELETE and reloads the account", async () => {
+  let open: unknown[] = [openLimit];
+  const calls = signedInServer({
+    "GET /api/orders?status=open": () => json({ orders: open, next: null }),
+    "DELETE /api/orders/21": () => {
+      open = [];
+      return json({ order: { ...openLimit, status: "cancelled" } });
+    },
+  });
+  render(<App />);
+  const orders = await screen.findByRole("region", { name: "Open orders" });
+  fireEvent.click(await within(orders).findByRole("button", { name: "Cancel limit buy BTC" }));
+  expect(await within(orders).findByText(/Nothing waiting/)).toBeInTheDocument();
+  expect(calls.some((c) => c.path === "/api/orders/21" && c.init?.method === "DELETE")).toBe(true);
+});
+
+test("cash and coins held for open orders still count toward the portfolio", async () => {
+  signedInServer({
+    "GET /api/wallets": () => json({ wallets: [{ asset: "USD", balance: "400000", held: "300000", decimals: 2 }] }),
+    "GET /api/holdings": () => json({ holdings: [{ asset: "BTC", quantity: "0", held: "5000000", decimals: 8 }] }),
+  });
+  render(<App />);
+  const balances = await screen.findByRole("region", { name: "Balances" });
+  // $4,000 free + $3,000 held + 0.05 BTC held × $60,000 = $10,000.
+  expect(await within(balances).findByText("$10,000.00")).toBeInTheDocument();
+  expect(balances).toHaveTextContent("+ $3,000.00 held for open orders");
+  expect(screen.getByRole("region", { name: "Holdings" })).toHaveTextContent("0.05 held for sells");
+});

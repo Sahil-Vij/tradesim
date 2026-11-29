@@ -53,8 +53,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-export type Wallet = { asset: string; balance: string; decimals: number };
-export type Holding = { asset: string; quantity: string; decimals: number };
+/** `balance` is spendable; `held` is set aside by open orders and still yours. */
+export type Wallet = { asset: string; balance: string; held?: string; decimals: number };
+/** `quantity` is free to sell; `held` is set aside for open sell orders. */
+export type Holding = { asset: string; quantity: string; held?: string; decimals: number };
 export type Price = {
   symbol: string;
   quote: string;
@@ -64,13 +66,24 @@ export type Price = {
   ageMs: number;
   stale: boolean;
 };
+export type OrderType = "market" | "limit" | "stop" | "bracket";
 export type Order = {
   id: string;
   symbol: string;
   side: "buy" | "sell";
+  type?: OrderType;
+  status?: "open" | "filled" | "cancelled";
   quantity: string;
-  price: string;
-  total: string;
+  limitPrice?: string | null;
+  stopPrice?: string | null;
+  takeProfitPrice?: string | null;
+  stopLossPrice?: string | null;
+  /** Set on a bracket's take-profit and stop-loss sells: the bracket that opened them. */
+  parentId?: string;
+  /** Null until the order fills. */
+  price: string | null;
+  total: string | null;
   currency: string;
   createdAt: string;
+  closedAt?: string | null;
 };
