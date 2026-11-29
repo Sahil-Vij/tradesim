@@ -27,8 +27,8 @@ Under active development, one pull request a day. The plan and the reasoning beh
 | Limit, stop-loss and bracket orders | Done |
 | Trading screen and candlestick charts | Done |
 | Placing and cancelling limit, stop and bracket orders from the UI | Done |
-| Trade history and CSV export | Next |
-| Deployment | Planned |
+| Trade history with filters and CSV export | Done |
+| Deployment | Next |
 | Watchlists, price alerts, analytics, stocks | Planned |
 
 ## Run it

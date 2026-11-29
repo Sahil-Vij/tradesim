@@ -615,7 +615,7 @@ describe("limit and stop orders", { skip }, () => {
   test("GET /api/orders checks its query and needs a signed-in user", async () => {
     const t = await trader();
     for (const [query, error] of [
-      ["?status=filled", "invalid_status"],
+      ["?status=pending", "invalid_status"],
       ["?limit=0", "invalid_limit"],
       ["?limit=201", "invalid_limit"],
       ["?limit=2.5", "invalid_limit"],

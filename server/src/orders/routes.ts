@@ -4,13 +4,12 @@ import type pg from "pg";
 import { InsufficientFundsError, withTransaction } from "../ledger.ts";
 import { PRICE_DECIMALS, STALE_AFTER_MS } from "../prices/price.ts";
 import { latestTick } from "../prices/store.ts";
+import { csvLine, CSV_HEADER, findOrders, parseBefore, parseFilter } from "./history.ts";
 import { claimKey, requestHash, saveResponse, validKey, type Saved } from "./idempotency.ts";
 import { BracketPricesError, cancelOrder, OrderNotOpenError, placePendingOrder, type PendingOrder } from "./pending.ts";
 import {
   fillMarketOrder,
-  ORDER_COLUMNS,
   OrderTooSmallError,
-  toOrder,
   TRADABLE,
   type MarketOrder,
   type Order,
@@ -22,6 +21,7 @@ export type OrderOptions = { pool: pg.Pool; redis: Redis; requireAuth: RequestHa
 // Limit, stop, take-profit and stop-loss prices likewise, in 10^-8 of a dollar per coin.
 const AMOUNT = /^[1-9]\d{0,17}$/;
 const ORDER_ID = /^[1-9]\d{0,17}$/;
+const EXPORT_PAGE = 1000;
 
 type Parsed = ({ type: "market" } & MarketOrder) | PendingOrder;
 
@@ -173,29 +173,40 @@ export function ordersRouter({ pool, redis, requireAuth, now = Date.now }: Order
     res.status(result.statusCode).json(result.body);
   });
 
-  // GET /api/orders?status=open|closed&limit=50&before=<id>, newest first. `next` is the
-  // `before` for the following page, or null on the last one.
+  // GET /api/orders?symbol=BTC&type=limit&status=open|closed|filled|cancelled&from=<ISO>&to=<ISO>
+  //   &limit=50&before=<id>, newest first. `next` is the `before` for the following page, or null
+  //   on the last one.
   router.get("/", requireAuth, async (req, res) => {
-    const status = req.query.status === undefined ? "all" : String(req.query.status);
+    const filter = parseFilter(req.query);
+    if ("error" in filter) return void res.status(400).json({ error: filter.error });
     const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
-    const before = req.query.before === undefined ? null : String(req.query.before);
-    if (status !== "all" && status !== "open" && status !== "closed") {
-      return void res.status(400).json({ error: "invalid_status" });
-    }
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) return void res.status(400).json({ error: "invalid_limit" });
-    if (before !== null && !ORDER_ID.test(before)) return void res.status(400).json({ error: "invalid_before" });
+    const before = parseBefore(req.query);
+    if (before !== null && typeof before === "object") return void res.status(400).json({ error: before.error });
 
-    const { rows } = await pool.query(
-      `SELECT ${ORDER_COLUMNS} FROM orders
-       WHERE user_id = $1
-         AND ($2::bigint IS NULL OR id < $2)
-         AND ($3 = 'all' OR (status = 'open') = ($3 = 'open'))
-       ORDER BY id DESC
-       LIMIT $4`,
-      [res.locals.userId, before, status, limit],
-    );
-    const orders = rows.map((row) => orderJson(toOrder(row)));
+    const orders = (await findOrders(pool, res.locals.userId, filter, before, limit)).map(orderJson);
     res.json({ orders, next: orders.length === limit ? orders.at(-1)!.id : null });
+  });
+
+  // GET /api/orders/export.csv with the same filters: every matching order, newest first. Read
+  // a page at a time and streamed, so a long history never sits in memory whole.
+  router.get("/export.csv", requireAuth, async (req, res) => {
+    const filter = parseFilter(req.query);
+    if ("error" in filter) return void res.status(400).json({ error: filter.error });
+    res.set({
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="tradesim-orders-${new Date(now()).toISOString().slice(0, 10)}.csv"`,
+      "cache-control": "no-store",
+    });
+    res.write(`${CSV_HEADER}\r\n`);
+    let before: bigint | null = null;
+    for (;;) {
+      const page = await findOrders(pool, res.locals.userId, filter, before, EXPORT_PAGE);
+      if (page.length > 0) res.write(page.map((order) => `${csvLine(order)}\r\n`).join(""));
+      if (page.length < EXPORT_PAGE) break;
+      before = page.at(-1)!.id;
+    }
+    res.end();
   });
 
   // Cancelling twice is harmless: the second one gets 409 with the order as it now is.
