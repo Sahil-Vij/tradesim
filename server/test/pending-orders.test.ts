@@ -587,7 +587,7 @@ describe("limit and stop orders", { skip }, () => {
     const open = await list("?status=open");
     assert.deepEqual(open.orders.map((o: { id: string }) => o.id), [ids[3], ids[2], ids[0]]);
     const closed = await list("?status=closed");
-    assert.deepEqual(closed.orders.map((o: { id: string }) => [o.id, o.status]), [[ids[4], "filled"], [ids[1], "cancelled"]]);
+    assert.deepEqual(closed.orders.map((o: { id: string; status: string }) => [o.id, o.status]), [[ids[4], "filled"], [ids[1], "cancelled"]]);
 
     const page1 = await list("?limit=2");
     assert.deepEqual(page1.orders.map((o: { id: string }) => o.id), [ids[4], ids[3]]);
