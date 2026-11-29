@@ -54,6 +54,23 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 /** `balance` is spendable; `held` is set aside by open orders and still yours. */
+/** Fetches a file the server builds (like the CSV export) and hands it to the browser to save. */
+export async function download(path: string, fallbackName: string): Promise<void> {
+  let res = await send(path);
+  if (res.status === 401 && accessToken && (await refresh())) res = await send(path);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body.error ?? "request_failed");
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export type Wallet = { asset: string; balance: string; held?: string; decimals: number };
 /** `quantity` is free to sell; `held` is set aside for open sell orders. */
 export type Holding = { asset: string; quantity: string; held?: string; decimals: number };

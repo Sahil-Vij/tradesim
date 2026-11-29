@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, type Holding, type Order, type Wallet } from "./api.ts";
 import { formatInr, formatPrice, formatUnits, formatUsd, orderTotal } from "./money.ts";
 import { CandleChart } from "./CandleChart.tsx";
+import { History } from "./History.tsx";
 import { OpenOrders } from "./OpenOrders.tsx";
 import { RollingNumber } from "./RollingNumber.tsx";
 import { Sparkline } from "./Sparkline.tsx";
@@ -27,6 +28,7 @@ export function Dashboard() {
   const [selected, setSelected] = useState("BTC");
   const [openOrders, setOpenOrders] = useState<Order[]>([]);
   const [lastFill, setLastFill] = useState<{ symbol: string; n: number } | null>(null);
+  const [placed, setPlaced] = useState(0);
 
   const loadAccount = useCallback(async () => {
     const [w, h, o] = await Promise.all([
@@ -74,6 +76,7 @@ export function Dashboard() {
   const pnlBps = (pnl * 10_000n) / STARTING_USD;
 
   function onPlaced(order: Order) {
+    setPlaced((n) => n + 1);
     if (order.status !== "open") setLastFill((f) => ({ symbol: order.symbol, n: (f?.n ?? 0) + 1 }));
     loadAccount().catch(() => {});
   }
@@ -211,6 +214,8 @@ export function Dashboard() {
           </section>
 
           <OpenOrders orders={openOrders} priceOf={priceOf} onChanged={() => loadAccount().catch(() => {})} />
+          {/* Reloads when an order is placed, or the open ones change (filled or cancelled). */}
+          <History version={`${placed}:${openOrders.map((o) => o.id).join(",")}`} />
         </div>
 
         <aside className="animate-rise lg:sticky lg:top-6 lg:self-start [animation-delay:120ms]">
