@@ -18,6 +18,15 @@ export function orderLabel(order: Order): string {
   return `Limit ${order.side}`;
 }
 
+/**
+ * Colour for an order's label: green for buys, red for sells, except a bracket's take profit, which
+ * is a sell but the good outcome, so it reads green like the "Take profit at" field that set it.
+ */
+export function labelTone(order: Order): string {
+  if (order.parentId && order.type === "limit") return "text-gain";
+  return order.side === "buy" ? "text-gain" : "text-loss";
+}
+
 /** The price the order is waiting for. */
 function triggerOf(order: Order): string | null {
   return (order.type === "stop" ? order.stopPrice : order.limitPrice) ?? null;
@@ -85,7 +94,7 @@ export function OpenOrders({ orders, priceOf, onChanged }: Props) {
                 <tr key={order.id} className="border-t border-rule/70 first:border-t-0">
                   <td className="px-5 py-3">
                     <span className="font-medium">{order.symbol}</span>
-                    <span className={`ml-2 ${order.side === "buy" ? "text-gain" : "text-loss"}`}>{label}</span>
+                    <span className={`ml-2 ${labelTone(order)}`}>{label}</span>
                     {order.type === "bracket" && order.takeProfitPrice && order.stopLossPrice && (
                       <div className="mt-0.5 text-xs text-fog">
                         then sells at {formatPrice(order.takeProfitPrice)} or {formatPrice(order.stopLossPrice)}
