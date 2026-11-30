@@ -46,3 +46,31 @@ jobs:
       - run: npm run migrate
       - run: npm test
       - run: npm run build
+
+  # Builds the production image and starts the API with its real dependencies (Postgres, Redis,
+  # the migrate step) from deploy/compose.yml, so a broken Dockerfile or Compose file fails here
+  # and not on the server. Caddy and the price worker are left out: one needs a public host
+  # name, the other Binance, which blocks GitHub's US runners.
+  production-stack:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write a throwaway .env
+        run: |
+          {
+            echo "API_HOST=localhost"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+          } > .env
+      - run: docker compose up -d --build --wait --wait-timeout 120 api orders
+      - name: API answers inside the stack
+        run: |
+          docker compose exec -T api node -e "fetch('http://localhost:4000/api/health').then(async (r) => { console.log(r.status, await r.text()); process.exit(r.ok ? 0 : 1); })"
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+      - run: docker compose down -v
+        if: always()

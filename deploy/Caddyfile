@@ -1,0 +1,19 @@
+# Caddy gets and renews a Let's Encrypt certificate for API_HOST by itself. With no domain yet,
+# <ip-with-dashes>.sslip.io resolves to the VM's IP and works as one.
+{$API_HOST} {
+	encode zstd gzip
+
+	# Only the API is served from here; the web app is on Vercel.
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+	handle {
+		respond "Not found" 404
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}
