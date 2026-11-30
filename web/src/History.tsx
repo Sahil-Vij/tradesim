@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, download, type Order } from "./api.ts";
 import { formatPrice, formatUnits, formatUsd } from "./money.ts";
-import { orderLabel } from "./OpenOrders.tsx";
+import { labelTone, orderLabel } from "./OpenOrders.tsx";
 
 const COINS = ["BTC", "ETH", "SOL", "BNB", "XRP", "DOGE"];
 const PAGE = 25;
@@ -174,7 +174,7 @@ export function History({ version }: Props) {
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5">
                         <span className="font-medium">{order.symbol}</span>
-                        <span className={`ml-2 ${order.side === "buy" ? "text-gain" : "text-loss"}`}>
+                        <span className={`ml-2 ${labelTone(order)}`}>
                           {order.type === "market" ? `Market ${order.side}` : orderLabel(order)}
                         </span>
                       </td>
