@@ -1,0 +1,109 @@
+# Production stack for one VM: Postgres, Redis, the API, both workers, and Caddy for HTTPS.
+# See docs/deploy.md. Run from this folder with a filled-in .env next to it:
+#   docker compose up -d --build
+
+# Its own project name, so it never shares containers or volumes with the dev compose file at
+# the repo root (project "tradesim") when both run on one machine.
+name: tradesim-prod
+
+x-server: &server
+  build:
+    context: ..
+    dockerfile: server/Dockerfile
+  image: tradesim-server
+  restart: unless-stopped
+  # Node as PID 1 ignores SIGTERM unless it handles it; an init process forwards signals and
+  # reaps children, so `docker compose down` stops things in a second, not after a 10s kill.
+  init: true
+  environment:
+    NODE_ENV: production
+    # The password goes into a URL, so it should be URL-safe: openssl rand -hex 24.
+    DATABASE_URL: postgres://tradesim:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/tradesim
+    REDIS_URL: redis://redis:6379
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tradesim
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: tradesim
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tradesim"]
+      interval: 5s
+      retries: 10
+    # No ports: only the other containers can reach it.
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # BullMQ needs noeviction: if Redis dropped keys under memory pressure, it could drop a
+    # queued job. Append-only so queued ticks and cached prices survive a restart.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  # Runs once per `up`, before anything that reads the database starts.
+  migrate:
+    <<: *server
+    restart: "no"
+    command: ["node", "src/db/migrate-cli.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *server
+    command: ["node", "src/index.ts"]
+    depends_on: &ready
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  prices:
+    <<: *server
+    command: ["node", "src/price-worker.ts"]
+    depends_on: *ready
+
+  orders:
+    <<: *server
+    command: ["node", "src/order-worker.ts"]
+    depends_on: *ready
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_HOST: ${API_HOST:?set API_HOST in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:
