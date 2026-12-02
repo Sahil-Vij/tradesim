@@ -17,6 +17,8 @@ The refresh token is an `HttpOnly; Secure; SameSite=Strict` cookie scoped to `/a
 
 Rewriting `/api/*` on Vercel keeps the API on the web app's origin, the same as the Vite proxy does in development, so the cookie works unchanged and no CORS is needed.
 
+The one exception is the live socket. Vercel rewrites don't carry WebSocket upgrades, so the browser connects straight to `wss://<API_HOST>/api/live`, set at build time with `VITE_LIVE_URL`. That's fine across origins: the socket sends the access token in a message, not a cookie. If it can't connect, the page polls instead.
+
 ## The VM
 
 1. **Create the instance.** Oracle Cloud → Compute → Instances → Create. Image: Ubuntu 24.04 (aarch64). Shape: VM.Standard.A1.Flex, 2 OCPU / 12 GB is plenty (Always Free allows 4 / 24). Add the deploy public key, `~/.ssh/tradesim_oracle.pub`.
@@ -48,6 +50,7 @@ Rewriting `/api/*` on Vercel keeps the API on the web app's origin, the same as 
    }
    ```
    It's committed per deployment rather than here, because the host isn't known until the VM exists, and Vercel can't read environment variables in rewrites.
+3. In the project's environment variables, set `VITE_LIVE_URL` to `wss://<API_HOST>/api/live` and redeploy, so live prices skip the rewrite.
 
 ## Updating
 

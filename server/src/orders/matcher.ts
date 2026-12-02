@@ -1,6 +1,7 @@
 import { Queue, Worker } from "bullmq";
 import type pg from "pg";
 import type { Tick } from "../prices/price.ts";
+import type { Order } from "./orders.ts";
 import { matchTick } from "./pending.ts";
 
 // See docs/design.md, "Orders". The price worker adds a job for every new tick; order workers take
@@ -39,13 +40,24 @@ export async function enqueueTick(queue: Queue<TickJob>, tick: Tick): Promise<vo
   );
 }
 
-export function startMatcher(options: QueueConnection & { pool: pg.Pool; concurrency?: number }): Worker<TickJob> {
-  const { url, prefix, pool, concurrency = 4 } = options;
+export type MatcherOptions = QueueConnection & {
+  pool: pg.Pool;
+  concurrency?: number;
+  /** Called with the orders a tick filled, after they're committed. Errors are logged, not retried. */
+  onFilled?: (orders: Order[]) => Promise<void>;
+};
+
+export function startMatcher(options: MatcherOptions): Worker<TickJob> {
+  const { url, prefix, pool, concurrency = 4, onFilled } = options;
   return new Worker<TickJob>(
     MATCH_QUEUE,
     async (job) => {
       const { symbol, price, time } = job.data;
       const filled = await matchTick(pool, { symbol, price: BigInt(price), time });
+      // Retrying the job wouldn't re-send this: the orders are filled, so a retry finds nothing.
+      if (filled.length > 0 && onFilled) {
+        await onFilled(filled).catch((err) => console.error("telling pages about fills failed:", err));
+      }
       return { filled: filled.length };
     },
     // A worker blocks waiting for jobs, so its connection must never give up on a command.
