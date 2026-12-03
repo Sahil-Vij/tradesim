@@ -21,13 +21,26 @@ export function signAccessToken(userId: bigint, secret: string, now = Date.now()
 
 /** Returns the user id, or null for a token that is malformed, forged, expired or from another issuer. */
 export async function verifyAccessToken(token: string, secret: string, now = Date.now()): Promise<bigint | null> {
+  return (await readAccessToken(token, secret, now))?.userId ?? null;
+}
+
+/**
+ * Like verifyAccessToken, but also says when the token runs out (ms since the epoch). A WebSocket
+ * outlives the token it signed in with, so the gateway needs to know when to stop trusting it.
+ */
+export async function readAccessToken(
+  token: string,
+  secret: string,
+  now = Date.now(),
+): Promise<{ userId: bigint; expiresAt: number } | null> {
   try {
     const { payload } = await jwtVerify(token, key(secret), {
       algorithms: ["HS256"],
       issuer: ISSUER,
       currentDate: new Date(now),
     });
-    return payload.sub && /^\d+$/.test(payload.sub) ? BigInt(payload.sub) : null;
+    if (!payload.sub || !/^\d+$/.test(payload.sub) || payload.exp === undefined) return null;
+    return { userId: BigInt(payload.sub), expiresAt: payload.exp * 1000 };
   } catch {
     return null;
   }

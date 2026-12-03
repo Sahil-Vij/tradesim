@@ -11,6 +11,7 @@ Paper trading for stocks and crypto. Start with virtual money, trade at real mar
 - **Open orders hold what they'd spend.** A limit buy moves its cost into a hold account, so two orders can never count on the same cash. A BullMQ worker matches orders on every price tick under row locks with `SKIP LOCKED`, so any number of workers can run, and a fill and a cancel racing for the same order can't both win.
 - **Bracket orders that can't fill twice.** When a bracket's buy fills, a take-profit and a stop-loss sell open for the same coins. Whichever fills first cancels the other in the same transaction. Tests race the two children against each other and then check the whole ledger still balances.
 - **Live prices.** One Binance WebSocket feeds Redis for every coin, with reconnects and stale-price detection, and the chart shows real candles, with the current one updating live.
+- **Pushed, not polled.** The page holds one WebSocket to the API. Every tick is relayed through Redis pub/sub, and when the order worker fills a limit or stop order, the owner's open tab hears about it at once and reloads its balances. The socket signs in with the same short-lived token as the API and is told to refresh it when it runs out. If the socket drops, the page falls back to polling and reconnects with backoff.
 
 ## Status
 
@@ -28,6 +29,7 @@ Under active development, one pull request a day. The plan and the reasoning beh
 | Trading screen and candlestick charts | Done |
 | Placing and cancelling limit, stop and bracket orders from the UI | Done |
 | Trade history with filters and CSV export | Done |
+| Live prices and fills over WebSockets | Done |
 | Deployment | Next |
 | Watchlists, price alerts, analytics, stocks | Planned |
 

@@ -7,6 +7,7 @@ import { OpenOrders } from "./OpenOrders.tsx";
 import { RollingNumber } from "./RollingNumber.tsx";
 import { Sparkline } from "./Sparkline.tsx";
 import { TradePanel } from "./TradePanel.tsx";
+import { subscribeLive } from "./live.ts";
 import { usePrices, type LivePrice } from "./usePrices.ts";
 
 const names: Record<string, string> = {
@@ -22,7 +23,7 @@ const names: Record<string, string> = {
 const STARTING_USD = 1_000_000n;
 
 export function Dashboard() {
-  const { prices, error } = usePrices();
+  const { prices, error, live } = usePrices();
   const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [selected, setSelected] = useState("BTC");
@@ -45,14 +46,17 @@ export function Dashboard() {
     loadAccount().catch(() => {});
   }, [loadAccount]);
 
-  // Open orders fill in the order worker, not in a request this page made, so check back while
-  // any are waiting. The WebSocket in #9 will push fills instead.
+  // Open orders fill in the order worker, not in a request this page made. The live socket says
+  // when one did; the event carries no numbers, so the page reloads them from the API.
+  useEffect(() => subscribeLive({ account: () => void loadAccount().catch(() => {}) }), [loadAccount]);
+
+  // Without the socket, check back while any order is waiting, as before.
   const waiting = openOrders.length > 0;
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || live === "open") return;
     const timer = setInterval(() => loadAccount().catch(() => {}), 3000);
     return () => clearInterval(timer);
-  }, [waiting, loadAccount]);
+  }, [waiting, live, loadAccount]);
 
   const priceOf = (symbol: string) => prices.find((p) => p.symbol === symbol);
   const usdWallet = wallets?.find((w) => w.asset === "USD");
@@ -125,7 +129,19 @@ export function Dashboard() {
             <div className="flex items-baseline justify-between px-5 pt-4 pb-3">
               <h2 className="text-base font-semibold">Markets</h2>
               <span className="text-xs text-fog">
-                {error ? <span className="text-loss">Can't load prices</span> : "Binance prices in USDT, counted as dollars"}
+                {error ? (
+                  <span className="text-loss">Can't load prices</span>
+                ) : (
+                  <>
+                    <span
+                      className={live === "open" ? "text-gain" : "text-fog"}
+                      title={live === "open" ? "Prices are pushed over a WebSocket" : "Reconnecting; checking every second meanwhile"}
+                    >
+                      {live === "open" ? "● Live" : "○ Polling"}
+                    </span>
+                    {" · "}Binance prices in USDT, counted as dollars
+                  </>
+                )}
               </span>
             </div>
             <table className="w-full text-sm">

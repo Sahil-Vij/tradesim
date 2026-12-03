@@ -2,9 +2,21 @@
 // refresh token is an HttpOnly cookie the browser sends to /api/auth by itself.
 
 let accessToken: string | null = null;
+const tokenListeners = new Set<(token: string | null) => void>();
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  for (const listener of tokenListeners) listener(token);
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+/** Hears every new token (sign-in, refresh, sign-out). The live socket uses it to stay signed in. */
+export function onAccessToken(listener: (token: string | null) => void): () => void {
+  tokenListeners.add(listener);
+  return () => tokenListeners.delete(listener);
 }
 
 export class ApiError extends Error {
